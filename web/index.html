@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VANET V2V Network Simulator</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --panel: #111827;
+      --border: #1f2937;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --accent: #38bdf8;
+      --good: #10b981;
+      --warn: #f59e0b;
+      --bad: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      display: grid;
+      grid-template-columns: 300px 1fr;
+      min-height: 100vh;
+    }
+    aside {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    h1 { font-size: 17px; margin: 0; color: #f8fafc; }
+    .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+    select, input {
+      background: #0f172a;
+      color: var(--text);
+      border: 1px solid #334155;
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 13px;
+    }
+    .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    button {
+      background: var(--accent);
+      color: #082f49;
+      border: none;
+      border-radius: 6px;
+      padding: 8px 10px;
+      font-weight: 600;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button.secondary { background: #1e293b; color: var(--text); border: 1px solid #334155; }
+    button:hover { filter: brightness(1.08); }
+    main { padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 10px;
+    }
+    .stat {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .stat .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat .v { font-size: 20px; font-weight: 700; margin-top: 4px; color: #f8fafc; }
+    canvas {
+      width: 100%;
+      height: 460px;
+      background: #070b14;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      display: block;
+    }
+    .legend {
+      display: flex;
+      gap: 18px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+  </style>
+</head>
+<body>
+  <aside>
+    <div>
+      <h1>VANET V2V Simulator</h1>
+      <div class="sub">IEEE 802.11p Multi-Hop Ad-Hoc Network</div>
+    </div>
+
+    <label>Scenario
+      <select id="scenario">
+        <option value="highway">Multi-Lane Highway</option>
+        <option value="urban_grid">Urban Grid (Manhattan)</option>
+      </select>
+    </label>
+
+    <label>Routing Protocol
+      <select id="protocol">
+        <option value="greedy">Greedy Geographic (GPSR)</option>
+        <option value="aodv">AODV (Reactive)</option>
+        <option value="flooding">Controlled Flooding</option>
+      </select>
+    </label>
+
+    <label>Vehicle Density (<span id="lblVehicles">40</span>)
+      <input id="num_vehicles" type="range" min="10" max="100" value="40" />
+    </label>
+
+    <label>Max Speed m/s (<span id="lblSpeed">30</span>)
+      <input id="max_speed" type="range" min="10" max="45" value="30" />
+    </label>
+
+    <label>Channel Shadowing dB (<span id="lblShadow">3.5</span>)
+      <input id="shadowing" type="range" min="0" max="8" step="0.5" value="3.5" />
+    </label>
+
+    <div class="btn-row">
+      <button id="btnToggle">Pause</button>
+      <button id="btnStep" class="secondary">Step</button>
+    </div>
+    <button id="btnReset" class="secondary">Apply &amp; Reset Simulation</button>
+  </aside>
+
+  <main>
+    <div class="stats">
+      <div class="stat"><div class="k">Sim Time</div><div class="v" id="mTime">0.0s</div></div>
+      <div class="stat"><div class="k">Packet Delivery Ratio</div><div class="v" id="mPdr">0.0%</div></div>
+      <div class="stat"><div class="k">Avg E2E Delay</div><div class="v" id="mDelay">0.0 ms</div></div>
+      <div class="stat"><div class="k">Avg Hop Count</div><div class="v" id="mHops">0.0</div></div>
+      <div class="stat"><div class="k">Delivered / Generated</div><div class="v" id="mCounts">0 / 0</div></div>
+      <div class="stat"><div class="k">Control Overhead</div><div class="v" id="mCtrl">0.0x</div></div>
+    </div>
+
+    <canvas id="canvas" width="1200" height="460"></canvas>
+
+    <div class="legend">
+      <span><span class="dot" style="background:#38bdf8"></span>Vehicle Node</span>
+      <span><span class="dot" style="background:#1e3a5f"></span>1-Hop V2V Neighbor Link</span>
+      <span><span class="dot" style="background:#10b981"></span>Successful Hop</span>
+      <span><span class="dot" style="background:#ef4444"></span>Dropped Transmission (SNR / Interference)</span>
+    </div>
+  </main>
+
+  <script>
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d");
+    let running = true;
+    let latestState = null;
+
+    const el = (id) => document.getElementById(id);
+    el("num_vehicles").oninput = () => el("lblVehicles").textContent = el("num_vehicles").value;
+    el("max_speed").oninput = () => el("lblSpeed").textContent = el("max_speed").value;
+    el("shadowing").oninput = () => el("lblShadow").textContent = el("shadowing").value;
+
+    el("btnToggle").onclick = () => {
+      running = !running;
+      el("btnToggle").textContent = running ? "Pause" : "Resume";
+    };
+
+    el("btnStep").onclick = async () => {
+      running = false;
+      el("btnToggle").textContent = "Resume";
+      const res = await fetch("/api/step", { method: "POST", body: JSON.stringify({ ticks: 1 }) });
+      latestState = await res.json();
+      render(latestState);
+    };
+
+    el("btnReset").onclick = async () => {
+      const payload = {
+        scenario: el("scenario").value,
+        protocol: el("protocol").value,
+        num_vehicles: Number(el("num_vehicles").value),
+        max_speed: Number(el("max_speed").value),
+        shadowing_std_db: Number(el("shadowing").value),
+      };
+      const res = await fetch("/api/reset", { method: "POST", body: JSON.stringify(payload) });
+      latestState = await res.json();
+      render(latestState);
+    };
+
+    function render(state) {
+      if (!state) return;
+      const m = state.metrics;
+      el("mTime").textContent = `${state.time.toFixed(1)}s`;
+      el("mPdr").textContent = `${(m.pdr * 100).toFixed(1)}%`;
+      el("mDelay").textContent = `${m.avg_e2e_delay_ms.toFixed(1)} ms`;
+      el("mHops").textContent = `${m.avg_hop_count.toFixed(2)}`;
+      el("mCounts").textContent = `${m.packets_delivered} / ${m.packets_generated}`;
+      el("mCtrl").textContent = `${m.routing_overhead.toFixed(2)}x`;
+
+      const W = canvas.width;
+      const H = canvas.height;
+      const sx = W / state.area_width;
+      const sy = H / state.area_height;
+
+      ctx.clearRect(0, 0, W, H);
+
+      // Draw road backdrop
+      ctx.strokeStyle = "#172033";
+      ctx.lineWidth = 1;
+      if (state.scenario === "highway") {
+        const midY = H / 2;
+        ctx.fillStyle = "#0f172a";
+        ctx.fillRect(0, midY - 65, W, 130);
+        ctx.strokeStyle = "#eab308";
+        ctx.setLineDash([12, 10]);
+        ctx.beginPath();
+        ctx.moveTo(0, midY);
+        ctx.lineTo(W, midY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      } else {
+        for (let x = 100; x < state.area_width; x += 200) {
+          ctx.beginPath(); ctx.moveTo(x * sx, 0); ctx.lineTo(x * sx, H); ctx.stroke();
+        }
+        for (let y = 100; y < state.area_height; y += 200) {
+          ctx.beginPath(); ctx.moveTo(0, y * sy); ctx.lineTo(W, y * sy); ctx.stroke();
+        }
+      }
+
+      const byId = new Map(state.vehicles.map(v => [v.id, v]));
+
+      // Neighbor links
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.16)";
+      ctx.lineWidth = 1;
+      for (const [a, b] of state.links) {
+        const va = byId.get(a), vb = byId.get(b);
+        if (!va || !vb) continue;
+        ctx.beginPath();
+        ctx.moveTo(va.x * sx, va.y * sy);
+        ctx.lineTo(vb.x * sx, vb.y * sy);
+        ctx.stroke();
+      }
+
+      // Active packet transmissions
+      for (const ev of state.events) {
+        const va = byId.get(ev.src), vb = byId.get(ev.dst);
+        if (!va || !vb) continue;
+        ctx.strokeStyle = ev.ok ? "rgba(16, 185, 129, 0.8)" : "rgba(239, 68, 68, 0.6)";
+        ctx.lineWidth = ev.ok ? 2.0 : 1.2;
+        ctx.beginPath();
+        ctx.moveTo(va.x * sx, va.y * sy);
+        ctx.lineTo(vb.x * sx, vb.y * sy);
+        ctx.stroke();
+      }
+
+      // Vehicles
+      for (const v of state.vehicles) {
+        ctx.fillStyle = "#38bdf8";
+        ctx.beginPath();
+        ctx.arc(v.x * sx, v.y * sy, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    async function loop() {
+      if (running) {
+        try {
+          const res = await fetch("/api/step", { method: "POST", body: JSON.stringify({ ticks: 1 }) });
+          latestState = await res.json();
+          render(latestState);
+        } catch (e) { /* ignore transient */ }
+      }
+      setTimeout(loop, 80);
+    }
+
+    loop();
+  </script>
+</body>
+</html>
